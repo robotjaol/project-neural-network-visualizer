@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Toaster, toast } from 'sonner';
 import {
@@ -40,6 +40,7 @@ import {
   validateAndInferGraph,
 } from './engine/graph';
 import { ARCHITECTURE_PRESETS } from './engine/sampleArchitectures';
+import type { ProjectTemplate } from './engine/trainingPlanner';
 import { useTrainingEngine } from './training/useTrainingEngine';
 import {
   buildWorkspaceHash,
@@ -155,6 +156,15 @@ export default function App() {
   useEffect(() => {
     saveWorkspaceState(graph, datasetConfig, trainingConfig);
   }, [graph, datasetConfig, trainingConfig]);
+
+  const prevStatusRef = useRef(engine.status);
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = engine.status;
+    if (prev === 'running' && (engine.status === 'completed' || engine.status === 'early_stopped')) {
+      toast.info(engine.statusMessage ?? (engine.status === 'early_stopped' ? 'Early stopping triggered.' : 'Training run completed.'));
+    }
+  }, [engine.status, engine.statusMessage]);
 
   useEffect(() => {
     saveExperiments(experiments);
@@ -333,6 +343,42 @@ export default function App() {
       engine.reinit(nextGraph, nextDsConfig, nextTc);
       setWorkspace('playground');
       toast.success(`Loaded ${preset.name}`);
+    },
+    [datasetConfig, engine, trainingConfig]
+  );
+
+  const handleLaunchProjectTemplate = useCallback(
+    (tpl: ProjectTemplate) => {
+      const preset = ARCHITECTURE_PRESETS.find((p) => p.id === tpl.presetId);
+      if (!preset) return;
+      const dsMeta = DATASET_PRESET_META[tpl.datasetId];
+      const nextDsConfig: DatasetConfig = {
+        ...datasetConfig,
+        id: tpl.datasetId,
+        name: dsMeta.name,
+        sampleCount: tpl.sampleCount ?? dsMeta.defaultSamples,
+        noise: tpl.noise ?? dsMeta.defaultNoise,
+        features: tpl.features ?? ['x1', 'x2'],
+        numClasses: dsMeta.task === 'multiclass' ? 3 : 2,
+        customCsvData: undefined,
+      };
+      const nextDs = generateDataset(nextDsConfig);
+      const nextGraph = preset.build(
+        nextDs.stats.inputShape,
+        nextDs.stats.outputDim,
+        nextDs.stats.task
+      );
+      const nextTc: TrainingConfig = {
+        ...trainingConfig,
+        loss: dsMeta.recommendedLoss,
+        learningRate: preset.recommendedLR,
+        ...tpl.trainingPatch,
+      };
+      setDatasetConfig(nextDsConfig);
+      setGraph(nextGraph);
+      setTrainingConfig(nextTc);
+      engine.reinit(nextGraph, nextDsConfig, nextTc);
+      toast.success(`Loaded template: ${tpl.name}`);
     },
     [datasetConfig, engine, trainingConfig]
   );
@@ -694,6 +740,9 @@ export default function App() {
               trainingConfig={trainingConfig}
               status={engine.status}
               epoch={engine.epoch}
+              runRemainingMs={engine.runRemainingMs}
+              targetEpochs={engine.targetEpochs}
+              statusMessage={engine.statusMessage}
               metrics={engine.metrics}
               history={engine.history}
               layers={engine.layers}
@@ -742,6 +791,8 @@ export default function App() {
           {workspace === 'training' && (
             <TrainingWorkspace
               task={inferredGraph.task}
+              datasetConfig={datasetConfig}
+              summary={summary}
               status={engine.status}
               statusMessage={engine.statusMessage}
               epoch={engine.epoch}
@@ -749,11 +800,15 @@ export default function App() {
               history={engine.history}
               trainingConfig={trainingConfig}
               elapsedTotalMs={engine.elapsedTotalMs}
+              runRemainingMs={engine.runRemainingMs}
+              targetEpochs={engine.targetEpochs}
+              epochsPerSec={engine.epochsPerSec}
               checkpoints={engine.checkpoints}
               gradientReport={engine.gradientReport}
               isCheckingGradients={engine.isCheckingGradients}
               theme={theme}
               onTrainingChange={handleTrainingChange}
+              onLaunchTemplate={handleLaunchProjectTemplate}
               onStart={engine.start}
               onPause={engine.pause}
               onStop={engine.stop}

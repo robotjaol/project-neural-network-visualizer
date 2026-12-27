@@ -215,6 +215,8 @@ export interface DatasetSplit {
   config: DatasetConfig;
 }
 
+export type TrainingRunMode = 'epochs' | 'continuous' | 'time';
+
 export interface TrainingConfig {
   optimizer: OptimizerType;
   learningRate: number;
@@ -224,6 +226,9 @@ export interface TrainingConfig {
   rmsDecay: number;
   batchSize: number;
   epochs: number;
+  runMode: TrainingRunMode;
+  timeLimitSeconds: number;
+  epochPaceMs: number;
   loss: LossType;
   regularization: RegularizationType;
   regularizationRate: number;

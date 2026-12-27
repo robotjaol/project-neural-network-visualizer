@@ -54,6 +54,10 @@ export interface WorkerSnapshotPayload {
   earlyStopped?: boolean;
   finished?: boolean;
   elapsedTotalMs: number;
+  activeRunElapsedMs: number;
+  runRemainingMs?: number;
+  targetEpochs?: number;
+  epochsPerSec: number;
   checkpointLabel?: string;
 }
 
@@ -75,6 +79,9 @@ let lastProgressAt = 0;
 let bestValLoss = Infinity;
 let noImproveEpochs = 0;
 let elapsedTotalMs = 0;
+let activeRunStartedAt = 0;
+let activeRunElapsedMs = 0;
+let runEpochCounter = 0;
 let targetMaxEpochs = 160;
 let lastMetrics: EpochMetrics | null = null;
 
@@ -127,6 +134,13 @@ function buildPayload(includeState = false, includeEval = false, checkpointLabel
       batchCount: 0,
     };
 
+  const runMode = tc.runMode ?? 'epochs';
+  const timeBudgetMs = Math.max(1000, (tc.timeLimitSeconds ?? 12) * 1000);
+  const runRemainingMs =
+    runMode === 'time' ? Math.max(0, timeBudgetMs - activeRunElapsedMs) : undefined;
+  const epochsPerSec =
+    activeRunElapsedMs > 40 ? (runEpochCounter / activeRunElapsedMs) * 1000 : 0;
+
   return {
     epoch: m.epoch,
     metrics,
@@ -138,6 +152,10 @@ function buildPayload(includeState = false, includeEval = false, checkpointLabel
     evaluation: includeEval ? evaluateModel(m, d, tc.loss, 'test') : undefined,
     modelState: includeState ? m.serialize() : undefined,
     elapsedTotalMs,
+    activeRunElapsedMs,
+    runRemainingMs,
+    targetEpochs: runMode === 'epochs' ? targetMaxEpochs : undefined,
+    epochsPerSec,
     checkpointLabel,
   };
 }
@@ -168,8 +186,14 @@ function runTick(): void {
     return;
   }
 
-  // Early stopping monitor
-  if (trainingConfig.earlyStoppingEnabled) {
+  const now = performance.now();
+  activeRunElapsedMs = Math.max(0, now - activeRunStartedAt);
+  runEpochCounter += 1;
+
+  const runMode = trainingConfig.runMode ?? 'epochs';
+
+  // Early stopping monitor (disabled in continuous mode so live runs only stop when the user pauses/stops)
+  if (runMode !== 'continuous' && trainingConfig.earlyStoppingEnabled) {
     if (metrics.valLoss < bestValLoss - trainingConfig.earlyStoppingMinDelta) {
       bestValLoss = metrics.valLoss;
       noImproveEpochs = 0;
@@ -191,23 +215,44 @@ function runTick(): void {
     }
   }
 
-  if (model.epoch >= targetMaxEpochs) {
+  if (runMode === 'epochs' && model.epoch >= targetMaxEpochs) {
     running = false;
     clearLoop();
     const payload = buildPayload(true, true);
     payload.finished = true;
     post({ type: 'PROGRESS', payload });
-    post({ type: 'STATUS', status: 'completed' });
+    post({ type: 'STATUS', status: 'completed', message: `Completed ${model.epoch} epochs.` });
     return;
   }
 
-  const now = performance.now();
-  if (now - lastProgressAt >= PERFORMANCE_LIMITS.workerProgressIntervalMs || model.epoch <= 2) {
+  if (runMode === 'time') {
+    const budgetMs = Math.max(1000, (trainingConfig.timeLimitSeconds ?? 12) * 1000);
+    if (activeRunElapsedMs >= budgetMs) {
+      running = false;
+      clearLoop();
+      const payload = buildPayload(true, true);
+      payload.finished = true;
+      post({ type: 'PROGRESS', payload });
+      post({
+        type: 'STATUS',
+        status: 'completed',
+        message: `Time limit reached (${(budgetMs / 1000).toFixed(1)}s · ${runEpochCounter} epochs trained).`,
+      });
+      return;
+    }
+  }
+
+  const paceMs = Math.max(0, Math.min(250, trainingConfig.epochPaceMs ?? 0));
+  if (
+    paceMs > 0 ||
+    now - lastProgressAt >= PERFORMANCE_LIMITS.workerProgressIntervalMs ||
+    model.epoch <= 2
+  ) {
     lastProgressAt = now;
     post({ type: 'PROGRESS', payload: buildPayload(false, false) });
   }
 
-  loopTimer = setTimeout(runTick, 0);
+  loopTimer = setTimeout(runTick, paceMs);
 }
 
 self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
@@ -217,7 +262,12 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       running = false;
       clearLoop();
       dataset = generateDataset(msg.datasetConfig);
-      trainingConfig = { ...msg.trainingConfig };
+      trainingConfig = {
+        ...msg.trainingConfig,
+        runMode: msg.trainingConfig.runMode ?? 'epochs',
+        timeLimitSeconds: msg.trainingConfig.timeLimitSeconds ?? 12,
+        epochPaceMs: msg.trainingConfig.epochPaceMs ?? 0,
+      };
       model = new NeuralNetwork(msg.graph, msg.trainingConfig.seed);
       if (msg.restoreState) {
         model.deserialize(msg.restoreState);
@@ -225,6 +275,8 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       bestValLoss = Infinity;
       noImproveEpochs = 0;
       elapsedTotalMs = 0;
+      activeRunElapsedMs = 0;
+      runEpochCounter = 0;
       lastMetrics = null;
       targetMaxEpochs = msg.trainingConfig.epochs;
       post({ type: 'READY', payload: buildPayload(true, true) });
@@ -233,13 +285,30 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
 
     if (msg.type === 'START') {
       if (!model || !dataset || !trainingConfig) return;
-      targetMaxEpochs = msg.maxEpochs ?? trainingConfig.epochs;
-      if (model.epoch >= targetMaxEpochs) {
-        targetMaxEpochs = model.epoch + trainingConfig.epochs;
+      const runMode = trainingConfig.runMode ?? 'epochs';
+      if (runMode === 'epochs') {
+        targetMaxEpochs = msg.maxEpochs ?? Math.max(1, trainingConfig.epochs);
+        if (model.epoch >= targetMaxEpochs) {
+          targetMaxEpochs = model.epoch + Math.max(1, trainingConfig.epochs);
+        }
       }
+      noImproveEpochs = 0;
+      bestValLoss = lastMetrics ? lastMetrics.valLoss : Infinity;
+      activeRunStartedAt = performance.now();
+      activeRunElapsedMs = 0;
+      runEpochCounter = 0;
       running = true;
       lastProgressAt = 0;
-      post({ type: 'STATUS', status: 'running' });
+      post({
+        type: 'STATUS',
+        status: 'running',
+        message:
+          runMode === 'continuous'
+            ? 'Streaming continuously until paused.'
+            : runMode === 'time'
+              ? `Running for ${(trainingConfig.timeLimitSeconds ?? 12).toFixed(0)}s budget.`
+              : undefined,
+      });
       clearLoop();
       loopTimer = setTimeout(runTick, 0);
       return;
@@ -291,6 +360,10 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       bestValLoss = Infinity;
       noImproveEpochs = 0;
       elapsedTotalMs = 0;
+      activeRunStartedAt = 0;
+      activeRunElapsedMs = 0;
+      runEpochCounter = 0;
+      targetMaxEpochs = Math.max(1, trainingConfig.epochs);
       lastMetrics = null;
       post({ type: 'READY', payload: buildPayload(true, true) });
       post({ type: 'STATUS', status: 'paused' });
@@ -303,8 +376,12 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       running = false;
       clearLoop();
       if (msg.trainingConfig) {
-        trainingConfig = { ...msg.trainingConfig };
-        targetMaxEpochs = trainingConfig.epochs;
+        trainingConfig = {
+          ...msg.trainingConfig,
+          runMode: msg.trainingConfig.runMode ?? 'epochs',
+          timeLimitSeconds: msg.trainingConfig.timeLimitSeconds ?? 12,
+          epochPaceMs: msg.trainingConfig.epochPaceMs ?? 0,
+        };
       }
       model.applyHotSwap(msg.graph, msg.preserveWeights, trainingConfig.seed);
       if (!msg.preserveWeights) {
@@ -312,10 +389,17 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
         elapsedTotalMs = 0;
         bestValLoss = Infinity;
         noImproveEpochs = 0;
+        targetMaxEpochs = Math.max(1, trainingConfig.epochs);
+      } else if ((trainingConfig.runMode ?? 'epochs') === 'epochs' && model.epoch >= targetMaxEpochs) {
+        targetMaxEpochs = model.epoch + Math.max(1, trainingConfig.epochs);
       }
       lastMetrics = null;
       post({ type: 'READY', payload: buildPayload(true, true) });
       if (wasRunning) {
+        activeRunStartedAt = performance.now();
+        activeRunElapsedMs = 0;
+        runEpochCounter = 0;
+        noImproveEpochs = 0;
         running = true;
         post({ type: 'STATUS', status: 'running' });
         loopTimer = setTimeout(runTick, 0);
@@ -324,8 +408,35 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
     }
 
     if (msg.type === 'UPDATE_CONFIG') {
-      trainingConfig = { ...msg.trainingConfig };
-      targetMaxEpochs = trainingConfig.epochs;
+      const prevConfig = trainingConfig;
+      const nextConfig: TrainingConfig = {
+        ...msg.trainingConfig,
+        runMode: msg.trainingConfig.runMode ?? 'epochs',
+        timeLimitSeconds: msg.trainingConfig.timeLimitSeconds ?? 12,
+        epochPaceMs: msg.trainingConfig.epochPaceMs ?? 0,
+      };
+      trainingConfig = nextConfig;
+      const nextMode = nextConfig.runMode;
+      const prevMode = prevConfig?.runMode ?? 'epochs';
+
+      if (nextMode === 'time' && prevMode !== 'time') {
+        activeRunStartedAt = performance.now();
+        activeRunElapsedMs = 0;
+        runEpochCounter = 0;
+      }
+      if (nextMode === 'epochs') {
+        const userChangedEpochs = prevConfig && prevConfig.epochs !== nextConfig.epochs;
+        if (userChangedEpochs || prevMode !== 'epochs') {
+          if (running && model && model.epoch >= nextConfig.epochs) {
+            targetMaxEpochs = model.epoch + Math.max(1, nextConfig.epochs);
+          } else {
+            targetMaxEpochs = Math.max(1, nextConfig.epochs);
+          }
+        }
+      }
+      if (nextMode === 'continuous') {
+        noImproveEpochs = 0;
+      }
       return;
     }
 
@@ -373,6 +484,12 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       running = false;
       clearLoop();
       model.deserialize(msg.modelState);
+      activeRunStartedAt = 0;
+      activeRunElapsedMs = 0;
+      runEpochCounter = 0;
+      noImproveEpochs = 0;
+      bestValLoss = Infinity;
+      targetMaxEpochs = Math.max(model.epoch + 1, trainingConfig.epochs);
       lastMetrics = null;
       post({ type: 'READY', payload: buildPayload(true, true) });
       post({ type: 'STATUS', status: 'paused' });

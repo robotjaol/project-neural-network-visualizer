@@ -2,25 +2,38 @@ import React, { useMemo } from 'react';
 import {
   Bookmark,
   CheckCircle2,
+  Clock,
+  Infinity as InfinityIcon,
   Pause,
   Play,
   RotateCcw,
+  Sparkles,
   Square,
   StepForward,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import type {
+  DatasetConfig,
   EpochMetrics,
   GradientCheckReport,
+  ModelSummary,
   TrainingCheckpoint,
   TrainingConfig,
+  TrainingRunMode,
   TrainingStatus,
 } from '../domain/types';
 import { LOSS_LIST } from '../engine/losses';
 import { OPTIMIZER_META } from '../engine/optimizers';
+import {
+  estimateTrainingSchedule,
+  formatDurationEstimate,
+  PROJECT_TEMPLATES,
+  type ProjectTemplate,
+} from '../engine/trainingPlanner';
 import { MetricsChart } from '../visualizations/MetricsChart';
 import { Button } from '../components/ui/Button';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
 import {
   SelectField,
   SliderField,
@@ -29,6 +42,8 @@ import {
 
 interface TrainingWorkspaceProps {
   task: 'binary' | 'multiclass' | 'regression';
+  datasetConfig: DatasetConfig;
+  summary: ModelSummary;
   status: TrainingStatus;
   statusMessage: string | null;
   epoch: number;
@@ -36,11 +51,15 @@ interface TrainingWorkspaceProps {
   history: EpochMetrics[];
   trainingConfig: TrainingConfig;
   elapsedTotalMs: number;
+  runRemainingMs: number | null;
+  targetEpochs: number | null;
+  epochsPerSec: number;
   checkpoints: TrainingCheckpoint[];
   gradientReport: GradientCheckReport | null;
   isCheckingGradients: boolean;
   theme: 'light' | 'dark';
   onTrainingChange: (patch: Partial<TrainingConfig>) => void;
+  onLaunchTemplate: (tpl: ProjectTemplate) => void;
   onStart: () => void;
   onPause: () => void;
   onStop: () => void;
@@ -54,6 +73,8 @@ interface TrainingWorkspaceProps {
 
 export function TrainingWorkspace({
   task,
+  datasetConfig,
+  summary,
   status,
   statusMessage,
   epoch,
@@ -61,11 +82,15 @@ export function TrainingWorkspace({
   history,
   trainingConfig,
   elapsedTotalMs,
+  runRemainingMs,
+  targetEpochs,
+  epochsPerSec,
   checkpoints,
   gradientReport,
   isCheckingGradients,
   theme,
   onTrainingChange,
+  onLaunchTemplate,
   onStart,
   onPause,
   onStop,
@@ -76,8 +101,18 @@ export function TrainingWorkspace({
   onDeleteCheckpoint,
   onRunGradCheck,
 }: TrainingWorkspaceProps) {
-  const progressPct = Math.min(100, (epoch / Math.max(1, trainingConfig.epochs)) * 100);
+  const runMode: TrainingRunMode = trainingConfig.runMode ?? 'epochs';
+  const timeBudgetMs = Math.max(1000, (trainingConfig.timeLimitSeconds ?? 12) * 1000);
+  const effectiveTargetEpochs = Math.max(1, targetEpochs ?? trainingConfig.epochs);
+  const progressPct =
+    runMode === 'time'
+      ? Math.min(100, Math.max(0, runRemainingMs !== null ? ((timeBudgetMs - runRemainingMs) / timeBudgetMs) * 100 : 0))
+      : Math.min(100, (epoch / effectiveTargetEpochs) * 100);
   const metricLabel = task === 'regression' ? 'R² Score' : 'Accuracy';
+  const estimate = useMemo(
+    () => estimateTrainingSchedule(datasetConfig, summary, trainingConfig),
+    [datasetConfig, summary, trainingConfig]
+  );
 
   const lossSeries = useMemo(
     () => [
@@ -161,7 +196,13 @@ export function TrainingWorkspace({
             <div className="text-[11px] text-[var(--text-muted)]">Epoch</div>
             <div className="font-mono text-2xl font-semibold tabular-nums">
               {epoch}
-              <span className="text-xs font-normal text-[var(--text-muted)]"> / {trainingConfig.epochs}</span>
+              <span className="text-xs font-normal text-[var(--text-muted)]">
+                {runMode === 'continuous'
+                  ? ' / ∞'
+                  : runMode === 'time'
+                    ? ' (timed)'
+                    : ` / ${effectiveTargetEpochs}`}
+              </span>
             </div>
           </div>
           <div>
@@ -183,18 +224,199 @@ export function TrainingWorkspace({
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">Elapsed Time</div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              {runMode === 'time' && runRemainingMs !== null ? 'Time Remaining' : 'Elapsed Time'}
+            </div>
             <div className="font-mono text-2xl font-semibold tabular-nums">
-              {(elapsedTotalMs / 1000).toFixed(2)}
+              {runMode === 'time' && runRemainingMs !== null
+                ? (runRemainingMs / 1000).toFixed(1)
+                : (elapsedTotalMs / 1000).toFixed(2)}
               <span className="text-xs font-normal text-[var(--text-muted)]"> s</span>
             </div>
           </div>
         </div>
-        <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
-          <div
-            className="h-full bg-[var(--accent)] transition-all duration-150"
-            style={{ width: `${progressPct}%` }}
-          />
+        <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden relative">
+          {runMode === 'continuous' && status === 'running' ? (
+            <div className="loading-bar-indicator" />
+          ) : (
+            <div
+              className="h-full bg-[var(--accent)] transition-all duration-150"
+              style={{ width: `${runMode === 'continuous' ? 100 : progressPct}%` }}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Simulation Schedule Mode & Smart Duration Estimate */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-4">
+        <div className="panel-surface rounded-xl p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                {runMode === 'continuous' ? (
+                  <InfinityIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                ) : (
+                  <Clock className="h-3.5 w-3.5 text-[var(--accent)]" />
+                )}
+                Simulation Schedule
+              </h2>
+              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                Run continuously without limits, cap by epochs, or train for an exact wall-clock budget.
+              </p>
+            </div>
+            <SegmentedControl
+              layoutId="training-run-mode"
+              value={runMode}
+              onChange={(m) => onTrainingChange({ runMode: m })}
+              ariaLabel="Simulation run mode"
+              options={[
+                { value: 'epochs', label: 'Epochs' },
+                { value: 'continuous', label: 'Continuous ∞' },
+                { value: 'time', label: 'Time Limit' },
+              ]}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            {runMode === 'epochs' && (
+              <SliderField
+                label="Target Epochs"
+                value={trainingConfig.epochs}
+                min={20}
+                max={800}
+                step={10}
+                onChange={(v) => onTrainingChange({ epochs: v })}
+              />
+            )}
+            {runMode === 'time' && (
+              <SliderField
+                label="Time Budget"
+                value={trainingConfig.timeLimitSeconds ?? 12}
+                min={3}
+                max={120}
+                step={1}
+                formatValue={(v) => `${v}s`}
+                onChange={(v) => onTrainingChange({ timeLimitSeconds: v })}
+              />
+            )}
+            {runMode === 'continuous' && (
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 px-3 py-2 text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                <InfinityIcon className="h-4 w-4 text-[var(--accent)] shrink-0" />
+                <span>
+                  Runs continuously until you click Pause or Stop
+                  {epochsPerSec > 0 ? ` · ${epochsPerSec.toFixed(0)} ep/s` : ''}.
+                </span>
+              </div>
+            )}
+            <SliderField
+              label="Playback Pace"
+              value={trainingConfig.epochPaceMs ?? 0}
+              min={0}
+              max={120}
+              step={5}
+              formatValue={(v) => (v === 0 ? 'Max speed' : `${v} ms/ep`)}
+              onChange={(v) => onTrainingChange({ epochPaceMs: v })}
+              tooltip="Optional delay per epoch so you can watch boundaries evolve smoothly."
+            />
+          </div>
+        </div>
+
+        <div className="panel-surface interactive-card rounded-xl p-4 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Recommended Budget ({estimate.complexityTier})
+              </h2>
+              <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                {estimate.rationale}
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() =>
+                onTrainingChange({
+                  epochs: estimate.recommendedEpochs,
+                  timeLimitSeconds: estimate.recommendedTimeSeconds,
+                  batchSize: estimate.recommendedBatchSize,
+                })
+              }
+            >
+              Apply Estimate
+            </Button>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[10.5px] font-mono text-[var(--text-muted)]">
+              <span>Est. pace: {estimate.estimatedMsPerEpoch.toFixed(1)} ms/ep</span>
+              <span>
+                {runMode === 'continuous'
+                  ? 'Streaming until stopped'
+                  : runMode === 'time'
+                    ? `Capped at ${trainingConfig.timeLimitSeconds ?? 12}s`
+                    : `${trainingConfig.epochs} epochs target`}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-3 border-t border-[var(--border-hairline)] pt-2.5 text-xs">
+              <div>
+                <div className="text-[10.5px] text-[var(--text-muted)]">Rec. Epochs</div>
+                <div className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                  {estimate.recommendedEpochs}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10.5px] text-[var(--text-muted)]">Rec. Time</div>
+                <div className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                  {estimate.recommendedTimeSeconds}s
+                </div>
+              </div>
+              <div>
+                <div className="text-[10.5px] text-[var(--text-muted)]">Est. Duration</div>
+                <div className="font-mono font-semibold tabular-nums text-[var(--accent)]">
+                  {formatDurationEstimate(estimate.estimatedTotalMs)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10.5px] text-[var(--text-muted)]">Rec. Batch</div>
+                <div className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                  {estimate.recommendedBatchSize}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Curated Project Templates */}
+      <div className="space-y-2.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">
+            Project Templates
+          </h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Pre-calibrated architectures, datasets & training schedules
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {PROJECT_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => onLaunchTemplate(tpl)}
+              className="interactive-card rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-left flex flex-col justify-between gap-2 cursor-pointer"
+            >
+              <div className="space-y-1">
+                <div className="text-[11px] font-mono text-[var(--accent)]">{tpl.tag}</div>
+                <div className="text-xs font-semibold text-[var(--text-primary)] leading-snug">
+                  {tpl.name}
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  {tpl.description}
+                </p>
+              </div>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -285,7 +507,11 @@ export function TrainingWorkspace({
             label="Early Stopping"
             checked={trainingConfig.earlyStoppingEnabled}
             onChange={(v) => onTrainingChange({ earlyStoppingEnabled: v })}
-            description={`Patience ${trainingConfig.earlyStoppingPatience} epochs`}
+            description={
+              runMode === 'continuous'
+                ? 'Bypassed in Continuous ∞ mode'
+                : `Patience ${trainingConfig.earlyStoppingPatience} epochs`
+            }
           />
           <SwitchField
             label="Shuffle Each Epoch"

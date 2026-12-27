@@ -30,11 +30,14 @@
 
 ## What's New in the Latest UI/UX
 
-- **Spotlight Interactive Guided Tour (9 Steps)**: Launches from the **Tour** toolbar button, Quickstart modal, or `⌘K` palette. Features an animated SVG spotlight cutout, pulsing focus ring, smart viewport-safe card placement, keyboard navigation (`←` / `→` / `Esc`), and automatic workspace switching across **Playground → Architecture → Weights & Confusion Matrix**.
-- **High-Resolution PNG Diagram Export (`2×` / `3×` / `4×`)**: Export either the **Neural Network Topology** (live neuron activations and weighted edges) or the full **Computational Graph DAG** (layer boxes, tensor shapes, activations, and parameter counts) as crisp rasterized PNGs directly from **Playground**, **Architecture**, or the **Export** modal — automatically matching your active light or dark theme.
-- **Interactive Confusion Matrix & Error Analysis**: Dedicated matrix heatmap inside **Weights → Confusion Matrix & Eval** with **`Counts` / `Row %` / `All %`** modes, row & column marginals, hover/click cell attribution (`% of actual`, `% of pred`, `% of total`), automatic **Misclassification Breakdown** cards linking straight to error cells, and animated per-class F1-Score bars.
+- **Continuous (`∞`), Timed & Epoch-Budgeted Simulation Modes**: Train freely without limits in **`Continuous ∞`** mode (streaming live inside the Web Worker with an indeterminate progress bar and `ep/s` throughput until paused or stopped), cap by a **fixed epoch target**, or run against an exact **wall-clock `Time Limit` budget** (`3s–120s`) with live countdown timer — controllable from both **Training** and **Playground → Train**.
+- **Smart Duration & Epoch Estimator + Playback Pace**: `estimateTrainingSchedule` analyzes dataset difficulty, sample count, noise, parameter count, FLOPs, and `Conv2D` overhead in real time to recommend epochs, wall-clock budget, batch size, and ms/epoch pace with one-click **`Apply Estimate` / `Use Est.`**. Dial in an optional **Playback Pace** (`0–120 ms/ep`) to watch decision boundaries evolve smoothly in real time.
+- **5 Curated Project Templates**: Launch pre-calibrated architectures, synthetic datasets, and run schedules in one click — **Continuous Spiral Sandbox**, **Timed XOR Benchmark (`10s`)**, **Fast Radial Classifier**, **2D ConvNet Pattern Lab**, and **Nonlinear Surface Fit**.
 - **“Welcome Neural People” Entry Loading Screen**: Animated startup splash with TensorField’s breathing app-icon halo, neural lattice lines, and a progress bar synced to Web Worker engine readiness (click anywhere to skip).
-- **Fluid Motion System & Skeleton Loaders**: Spring-eased hover/press micro-interactions on cards, buttons, sliders, switches, navbar items, graph nodes, and table rows; `AnimatePresence` workspace transitions; tailored shimmer **skeleton loaders** during navigation/split changes; and an ultra-thin indeterminate top progress bar during training, initialization, and gradient checks (all respecting `prefers-reduced-motion`).
+- **Spotlight Interactive Guided Tour (9 Steps)**: Launches from the **Tour** toolbar button, Quickstart modal, or `⌘K` palette. Features an animated SVG spotlight cutout, pulsing focus ring, smart viewport-safe card placement, keyboard navigation (`←` / `→` / `Esc`), and automatic workspace switching across **Playground → Architecture → Weights & Confusion Matrix**.
+- **High-Resolution PNG Diagram Export (`2×` / `3×` / `4×`)**: Export either the **Neural Network Topology** or the full **Computational Graph DAG** as crisp rasterized PNGs directly from **Playground**, **Architecture**, or the **Export** modal — automatically matching your active light or dark theme.
+- **Interactive Confusion Matrix & Error Analysis**: Dedicated matrix heatmap inside **Weights → Confusion Matrix & Eval** with **`Counts` / `Row %` / `All %`** modes, row & column marginals, hover/click cell attribution, automatic **Misclassification Breakdown** cards, and animated per-class F1-Score bars.
+- **Fluid Motion System & Skeleton Loaders**: Spring-eased hover/press micro-interactions on cards, buttons, sliders, switches, navbar items, graph nodes, and table rows; `AnimatePresence` workspace transitions; shimmer **skeleton loaders**; and an ultra-thin indeterminate top progress bar (all respecting `prefers-reduced-motion`).
 
 ---
 
@@ -84,11 +87,19 @@ Add, reorder, duplicate, connect, and configure all 10 layer types with live Kah
 
 <img src="docs/screenshots/architecture.png" alt="TensorField Architecture Editor with layer library, DAG graph canvas, Export PNG button, and configuration inspector" width="100%" />
 
-### Datasets & Training Telemetry
+### Continuous, Timed & Budgeted Simulation Planner
+Configure **`Epochs`**, **`Continuous ∞`**, or **`Time Limit`** schedules with live duration estimation, one-click **`Apply Estimate`**, optional **`Playback Pace`**, and 5 curated **Project Templates** directly in **Training** or inside **Playground → Train**.
 
-| Datasets & Feature Distributions | Training Curves & Telemetry |
+| Training Dashboard · Schedule, Estimator & Project Templates | Playground → Train · Timed XOR Run (`100.0%` Val Acc) |
 | --- | --- |
-| <img src="docs/screenshots/datasets.png" alt="TensorField Datasets workspace with generator controls, scatter plot, and feature histograms" /> | <img src="docs/screenshots/training.png" alt="TensorField Training workspace showing loss, accuracy, learning rate schedule, and gradient norm curves" /> |
+| <img src="docs/screenshots/training.png" alt="TensorField Training Dashboard showing Simulation Schedule, Recommended Budget estimator, and 5 Project Templates" /> | <img src="docs/screenshots/playground-runmode.png" alt="TensorField Playground Train tab showing Run Mode selector, 10s Time Limit, compact Est. card, and 100 percent XOR decision boundary" /> |
+
+| Continuous `∞` Mode Live (Spiral Sandbox · `21 ep/s`) | Timed Mode Live (`10s` Budget Countdown · `97.6%` Val Acc) |
+| --- | --- |
+| <img src="docs/screenshots/continuous-mode.png" alt="TensorField Continuous Spiral Sandbox streaming past epoch 59 over infinity at 21 epochs per second with live loss and accuracy curves" /> | <img src="docs/screenshots/timed-mode.png" alt="TensorField Timed XOR Benchmark counting down from 10s budget with 7.8s remaining at epoch 224" /> |
+
+### Datasets Workspace
+<img src="docs/screenshots/datasets.png" alt="TensorField Datasets workspace with generator controls, scatter plot, and feature histograms" width="100%" />
 
 ### Experiments Comparison & TensorFlow/Keras Export
 
@@ -115,7 +126,7 @@ Add, reorder, duplicate, connect, and configure all 10 layer types with live Kah
   - LR Schedules: `Constant`, `Step Decay`, `Exponential Decay`, `Cosine Annealing`
   - Early stopping with configurable patience and minimum delta
 - **Datasets Subsystem**: 8 reproducible seeded datasets (`Spirals`, `Concentric Circles`, `XOR Quadrants`, `Gaussian Clusters` 2–4 classes, `Half Moons`, `Linearly Separable`, `Nonlinear Surface` regression, and `2D Pattern Grid` 6×6 patches for `Conv2D`), feature transforms (`x₁`, `x₂`, `x₁²`, `x₂²`, `x₁x₂`, `sin(x₁)`, `sin(x₂)`), normalization (`None`, `Z-score`, `Min-Max`), configurable train/val/test splits, and CSV import/export.
-- **Off-Main-Thread Training & Diagnostics**: Web Worker execution with play/pause/resume, single-epoch stepping, deterministic seed replay, checkpointing, epoch history scrubber, and central finite-difference gradient checking.
+- **Off-Main-Thread Training & Diagnostics**: Web Worker execution supporting **`Epochs`**, **`Continuous ∞`**, and **`Time Limit`** (`3s–120s`) run modes, live `ep/s` throughput, wall-clock countdown, optional **`Playback Pace`** (`0–120 ms/ep`), smart duration/epoch estimator (`estimateTrainingSchedule`), 5 **Project Templates**, play/pause/resume, single-epoch stepping, deterministic seed replay, checkpointing, epoch history scrubber, and central finite-difference gradient checking.
 - **Reproducible Experiments & Multi-Format Export**: Save runs in `localStorage`, compare 2–4 runs with overlaid curves and configuration diffs, import/export JSON, and export Python **TensorFlow/Keras**, **Diagram PNG (`2×`/`3×`/`4×`)**, JSON config, metrics CSV, and dataset CSV.
 - **Keyboard-First UX**: `Space` to train/pause, `⌘K` / `Ctrl+K` command palette, `←`/`→`/`Esc` inside the Spotlight Guided Tour, light/dark themes, smooth hover transitions, skeleton loaders, and responsive layout tested down to `390×844`.
 
@@ -138,10 +149,11 @@ src/
 │   ├── gradientCheck.ts
 │   ├── evaluation.ts
 │   ├── exporter.ts  # Keras (.py), Config (.json), Metrics (.csv), Dataset (.csv)
+│   ├── trainingPlanner.ts # Pure duration/epoch estimator & 5 Project Templates
 │   ├── sampleArchitectures.ts
 │   └── engine.test.ts
 ├── datasets/        # Synthetic generators (incl. 6×6 spatial_grid), transforms, splits, CSV parser
-├── training/        # Dedicated Web Worker (training.worker.ts) and React hook bridge
+├── training/        # Dedicated Web Worker (Epochs / Continuous ∞ / Timed + pacing) and hook bridge
 ├── services/        # Versioned localStorage persistence and experiment diff utilities
 ├── visualizations/  # DPR decision boundary, SVG network diagram, PNG exporter, ConfusionMatrix, charts, heatmaps
 │   ├── exportDiagramPng.ts  # High-DPI SVG-to-PNG rasterizer (Topology & Architecture DAG)
@@ -151,7 +163,8 @@ src/
 │   ├── MetricsChart.tsx
 │   ├── HeatmapMatrix.tsx
 │   └── SpatialFilterView.tsx
-├── components/      # Shared UI primitives, GuidedTour, ExportModal, OnboardingModal, CommandPalette, Skeleton
+├── components/      # Shared UI primitives, WelcomeScreen, GuidedTour, ExportModal, OnboardingModal, CommandPalette, Skeleton
+│   ├── WelcomeScreen.tsx    # "Welcome Neural People" animated entry splash synced to worker boot
 │   ├── GuidedTour.tsx       # 9-step SVG spotlight guided tour with cross-workspace navigation
 │   └── ui/Skeleton.tsx      # Shimmer Skeleton, WorkspaceSkeleton, LoadingSpinner, TopLoadingBar
 └── workspaces/      # Playground, Architecture, Datasets, Training, Weights, Experiments, Docs
@@ -225,7 +238,7 @@ Open `http://localhost:3000`.
 | `npm run build` | Build production bundle to `dist/` |
 | `npm run preview` | Preview production build locally |
 | `npm run lint` | Run TypeScript type checking (`tsc --noEmit`) |
-| `npx tsx --test src/engine/engine.test.ts` | Run the pure-engine unit & integration test suite (`12/12` tests) |
+| `npx tsx --test src/engine/engine.test.ts` | Run the pure-engine unit & integration test suite (`14/14` tests) |
 
 ---
 
@@ -234,7 +247,8 @@ Open `http://localhost:3000`.
 Centralized limits live in `src/domain/config.ts` (`PERFORMANCE_LIMITS`):
 
 - Max samples: `1,200` (min `40`) · Max layers: `16` · Max dense units: `64` · Max `Conv2D` filters: `16`
-- Max epochs per run: `1,000` · 2D decision-boundary grid: `48 × 48`
+- Fixed-epoch target slider: `20–800` (max `1,000`) · Timed budget: `3s–120s` · `Continuous ∞`: unlimited until paused/stopped or early stopped
+- Playback pace delay: `0–120 ms/ep` · 2D decision-boundary grid: `48 × 48`
 - Max epoch replay frames: `120` · Max saved experiments in `localStorage`: `40`
 
 ### Current Limitations

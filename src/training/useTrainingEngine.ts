@@ -36,6 +36,10 @@ export interface UseTrainingEngineResult {
   replayFrames: ReplayFrame[];
   activeReplayIndex: number | null;
   elapsedTotalMs: number;
+  activeRunElapsedMs: number;
+  runRemainingMs: number | null;
+  targetEpochs: number | null;
+  epochsPerSec: number;
   latestModelState: SerializedModelState | null;
   start: () => void;
   pause: () => void;
@@ -76,6 +80,10 @@ export function useTrainingEngine(
   const [replayFrames, setReplayFrames] = useState<ReplayFrame[]>([]);
   const [activeReplayIndex, setActiveReplayIndex] = useState<number | null>(null);
   const [elapsedTotalMs, setElapsedTotalMs] = useState(0);
+  const [activeRunElapsedMs, setActiveRunElapsedMs] = useState(0);
+  const [runRemainingMs, setRunRemainingMs] = useState<number | null>(null);
+  const [targetEpochs, setTargetEpochs] = useState<number | null>(null);
+  const [epochsPerSec, setEpochsPerSec] = useState(0);
   const [latestModelState, setLatestModelState] = useState<SerializedModelState | null>(null);
 
   const post = useCallback((msg: WorkerInboundMessage) => {
@@ -87,6 +95,10 @@ export function useTrainingEngine(
     setMetrics(payload.metrics);
     setLayers(payload.layers);
     setElapsedTotalMs(payload.elapsedTotalMs);
+    setActiveRunElapsedMs(payload.activeRunElapsedMs ?? 0);
+    setRunRemainingMs(payload.runRemainingMs ?? null);
+    setTargetEpochs(payload.targetEpochs ?? null);
+    setEpochsPerSec(payload.epochsPerSec ?? 0);
     if (payload.evaluation) setEvaluation(payload.evaluation);
     if (payload.modelState) setLatestModelState(payload.modelState);
 
@@ -328,6 +340,10 @@ export function useTrainingEngine(
     replayFrames,
     activeReplayIndex,
     elapsedTotalMs,
+    activeRunElapsedMs,
+    runRemainingMs,
+    targetEpochs,
+    epochsPerSec,
     latestModelState,
     start,
     pause,

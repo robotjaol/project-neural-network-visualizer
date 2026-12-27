@@ -35,6 +35,7 @@ import {
 } from '../domain/config';
 import { OPTIMIZER_META } from '../engine/optimizers';
 import { ARCHITECTURE_PRESETS } from '../engine/sampleArchitectures';
+import { estimateTrainingSchedule, formatDurationEstimate } from '../engine/trainingPlanner';
 import { formatShape } from '../engine/tensor';
 import { DecisionBoundaryCanvas } from '../visualizations/DecisionBoundaryCanvas';
 import { NetworkDiagram } from '../visualizations/NetworkDiagram';
@@ -59,6 +60,9 @@ interface PlaygroundWorkspaceProps {
   trainingConfig: TrainingConfig;
   status: TrainingStatus;
   epoch: number;
+  runRemainingMs: number | null;
+  targetEpochs: number | null;
+  statusMessage: string | null;
   metrics: EpochMetrics | null;
   history: EpochMetrics[];
   layers: LayerInspectionData[];
@@ -90,6 +94,9 @@ export function PlaygroundWorkspace({
   trainingConfig,
   status,
   epoch,
+  runRemainingMs,
+  targetEpochs,
+  statusMessage,
   metrics,
   history,
   layers,
@@ -531,14 +538,78 @@ export function PlaygroundWorkspace({
                       step={4}
                       onChange={(v) => onTrainingChange({ batchSize: v })}
                     />
+                    <div className="space-y-1.5">
+                      <span className="text-xs text-[var(--text-secondary)]">Run Mode</span>
+                      <SegmentedControl
+                        layoutId="playground-run-mode"
+                        value={trainingConfig.runMode ?? 'epochs'}
+                        onChange={(m) => onTrainingChange({ runMode: m })}
+                        ariaLabel="Simulation run mode"
+                        className="w-full grid grid-cols-3"
+                        options={[
+                          { value: 'epochs', label: 'Epochs' },
+                          { value: 'continuous', label: 'Live ∞' },
+                          { value: 'time', label: 'Timed' },
+                        ]}
+                      />
+                    </div>
+                    {(trainingConfig.runMode ?? 'epochs') === 'epochs' && (
+                      <SliderField
+                        label="Target Epochs"
+                        value={trainingConfig.epochs}
+                        min={20}
+                        max={800}
+                        step={10}
+                        onChange={(v) => onTrainingChange({ epochs: v })}
+                      />
+                    )}
+                    {(trainingConfig.runMode ?? 'epochs') === 'time' && (
+                      <SliderField
+                        label="Time Limit"
+                        value={trainingConfig.timeLimitSeconds ?? 12}
+                        min={3}
+                        max={120}
+                        step={1}
+                        formatValue={(v) => `${v}s`}
+                        onChange={(v) => onTrainingChange({ timeLimitSeconds: v })}
+                      />
+                    )}
                     <SliderField
-                      label="Target Epochs"
-                      value={trainingConfig.epochs}
-                      min={20}
-                      max={500}
-                      step={10}
-                      onChange={(v) => onTrainingChange({ epochs: v })}
+                      label="Playback Pace"
+                      value={trainingConfig.epochPaceMs ?? 0}
+                      min={0}
+                      max={120}
+                      step={5}
+                      formatValue={(v) => (v === 0 ? 'Max' : `${v}ms`)}
+                      onChange={(v) => onTrainingChange({ epochPaceMs: v })}
                     />
+                    {(() => {
+                      const est = estimateTrainingSchedule(datasetConfig, summary, trainingConfig);
+                      return (
+                        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 p-2 flex items-center justify-between gap-2 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="text-[var(--text-muted)]">Est. ({est.complexityTier})</div>
+                            <div className="font-mono tabular-nums text-[var(--text-primary)]">
+                              {est.recommendedEpochs} ep · {formatDurationEstimate(est.estimatedTotalMs)}
+                            </div>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() =>
+                              onTrainingChange({
+                                epochs: est.recommendedEpochs,
+                                timeLimitSeconds: est.recommendedTimeSeconds,
+                                batchSize: est.recommendedBatchSize,
+                              })
+                            }
+                          >
+                            Use Est.
+                          </Button>
+                        </div>
+                      );
+                    })()}
                   </CollapsibleSection>
 
                   <CollapsibleSection title="Regularization & Schedule" defaultOpen={false}>
@@ -665,7 +736,25 @@ export function PlaygroundWorkspace({
               <div className="text-[10px] font-sans text-[var(--text-muted)]">Epoch</div>
               <div className="text-sm font-semibold text-[var(--text-primary)]" data-testid="epoch-readout">
                 {replayFrame ? replayFrame.epoch : epoch}
+                {(trainingConfig.runMode ?? 'epochs') === 'continuous' && !replayFrame && (
+                  <span className="ml-1 text-[11px] font-normal text-[var(--accent)]">∞</span>
+                )}
+                {(trainingConfig.runMode ?? 'epochs') === 'epochs' && !replayFrame && (
+                  <span className="ml-1 text-[11px] font-normal text-[var(--text-muted)]">
+                    / {targetEpochs ?? trainingConfig.epochs}
+                  </span>
+                )}
+                {(trainingConfig.runMode ?? 'epochs') === 'time' && runRemainingMs !== null && !replayFrame && (
+                  <span className="ml-1.5 text-[11px] font-normal text-[var(--text-muted)]">
+                    {(runRemainingMs / 1000).toFixed(1)}s
+                  </span>
+                )}
               </div>
+              {statusMessage && !replayFrame && status !== 'running' && (
+                <div className="text-[10px] font-sans text-[var(--text-muted)] truncate max-w-[160px]" title={statusMessage}>
+                  {statusMessage}
+                </div>
+              )}
             </div>
             <div>
               <div className="text-[10px] font-sans text-[var(--text-muted)]">Train Loss</div>

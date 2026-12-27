@@ -10,7 +10,8 @@ import { NeuralNetwork } from './model';
 import { runGradientCheck } from './gradientCheck';
 import { evaluateModel } from './evaluation';
 import { generateKerasCode } from './exporter';
-import { DEFAULT_DATASET_CONFIG, DEFAULT_TRAINING_CONFIG } from '../domain/config';
+import { estimateTrainingSchedule, formatDurationEstimate, PROJECT_TEMPLATES } from './trainingPlanner';
+import { DATASET_PRESET_META, DEFAULT_DATASET_CONFIG, DEFAULT_TRAINING_CONFIG } from '../domain/config';
 import { generateDataset, parseCsvDataset } from '../datasets/generators';
 import type { OptimizerType } from '../domain/types';
 
@@ -245,3 +246,63 @@ test('Dataset generation, LR schedules, serialization, CSV parser, and Keras exp
   assert.ok(keras.includes('layers.Dense(6'));
   assert.ok(keras.includes('binary_crossentropy'));
 });
+
+test('estimateTrainingSchedule scales with difficulty, params, pacing, and time mode', () => {
+  const easyEst = estimateTrainingSchedule(
+    { ...DEFAULT_DATASET_CONFIG, id: 'linear', sampleCount: 120, noise: 0.05 },
+    { totalParams: 30, totalFlops: 60, isSpatial: false },
+    { ...DEFAULT_TRAINING_CONFIG, runMode: 'epochs', epochs: 100, epochPaceMs: 0 }
+  );
+
+  const hardEst = estimateTrainingSchedule(
+    { ...DEFAULT_DATASET_CONFIG, id: 'spiral', sampleCount: 400, noise: 0.25 },
+    { totalParams: 520, totalFlops: 1200, isSpatial: false },
+    { ...DEFAULT_TRAINING_CONFIG, runMode: 'epochs', epochs: 100, epochPaceMs: 0 }
+  );
+
+  const pacedEst = estimateTrainingSchedule(
+    { ...DEFAULT_DATASET_CONFIG, id: 'spiral', sampleCount: 400, noise: 0.25 },
+    { totalParams: 520, totalFlops: 1200, isSpatial: false },
+    { ...DEFAULT_TRAINING_CONFIG, runMode: 'epochs', epochs: 100, epochPaceMs: 30 }
+  );
+
+  const timedEst = estimateTrainingSchedule(
+    { ...DEFAULT_DATASET_CONFIG, id: 'xor', sampleCount: 240, noise: 0.1 },
+    { totalParams: 120, totalFlops: 300, isSpatial: false },
+    { ...DEFAULT_TRAINING_CONFIG, runMode: 'time', timeLimitSeconds: 15, epochPaceMs: 0 }
+  );
+
+  const spatialEst = estimateTrainingSchedule(
+    { ...DEFAULT_DATASET_CONFIG, id: 'spatial_grid', sampleCount: 240, noise: 0.1 },
+    { totalParams: 320, totalFlops: 4000, isSpatial: true },
+    { ...DEFAULT_TRAINING_CONFIG, runMode: 'continuous', epochPaceMs: 0 }
+  );
+
+  assert.ok(hardEst.recommendedEpochs > easyEst.recommendedEpochs);
+  assert.ok(hardEst.estimatedTotalMs > easyEst.estimatedTotalMs);
+  assert.ok(pacedEst.estimatedMsPerEpoch >= hardEst.estimatedMsPerEpoch + 29);
+  assert.equal(timedEst.estimatedTotalMs, 15000);
+  assert.equal(spatialEst.complexityTier, 'Intensive');
+  assert.equal(formatDurationEstimate(650), '650ms');
+  assert.equal(formatDurationEstimate(12340), '12.3s');
+  assert.equal(formatDurationEstimate(95000), '1m 35s');
+});
+
+test('PROJECT_TEMPLATES reference valid presets, datasets, and build valid graphs', () => {
+  assert.ok(PROJECT_TEMPLATES.length >= 5);
+  for (const tpl of PROJECT_TEMPLATES) {
+    assert.ok(tpl.datasetId in DATASET_PRESET_META, `Invalid datasetId: ${tpl.datasetId}`);
+    const preset = ARCHITECTURE_PRESETS.find((p) => p.id === tpl.presetId);
+    assert.ok(preset, `Invalid presetId: ${tpl.presetId}`);
+    const dsMeta = DATASET_PRESET_META[tpl.datasetId];
+    const inputShape = tpl.datasetId === 'spatial_grid'
+      ? [6, 6, 1]
+      : [tpl.features ? tpl.features.length : 2];
+    const outputUnits = dsMeta.task === 'multiclass' ? 3 : 1;
+    const rawGraph = preset.build(inputShape, outputUnits, dsMeta.task);
+    const { graph, summary } = validateAndInferGraph(rawGraph);
+    assert.equal(summary.isValid, true, `Template ${tpl.id} produced invalid graph`);
+    assert.ok(graph.nodes.length >= 2);
+  }
+});
+

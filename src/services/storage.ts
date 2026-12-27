@@ -4,7 +4,7 @@ import type {
   ExperimentRecord,
   TrainingConfig,
 } from '../domain/types';
-import { SCHEMA_VERSION, PERFORMANCE_LIMITS } from '../domain/config';
+import { DEFAULT_TRAINING_CONFIG, SCHEMA_VERSION, PERFORMANCE_LIMITS } from '../domain/config';
 
 const KEYS = {
   experiments: 'tensorfield:experiments:v2',
@@ -65,7 +65,13 @@ export function loadWorkspaceState(): PersistedWorkspace | null {
     if (!parsed || parsed.schemaVersion !== SCHEMA_VERSION || !parsed.graph || !parsed.datasetConfig) {
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      trainingConfig: {
+        ...DEFAULT_TRAINING_CONFIG,
+        ...parsed.trainingConfig,
+      },
+    };
   } catch {
     return null;
   }
