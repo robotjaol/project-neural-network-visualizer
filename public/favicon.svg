@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="tf-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#1E293B" />
+    </linearGradient>
+    <linearGradient id="tf-wave" x1="10" y1="32" x2="54" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="50%" stop-color="#E2E8F0" />
+      <stop offset="100%" stop-color="#3B82F6" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#tf-bg)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke="rgba(255,255,255,0.12)" stroke-width="1.5" />
+  <path d="M14 22L32 14L50 22M14 42L32 50L50 42M14 22L14 42M50 22L50 42M14 22L32 32L50 22M14 42L32 32L50 42" stroke="#3B82F6" stroke-opacity="0.48" stroke-width="1.75" stroke-linejoin="round" />
+  <path d="M11 32C18 16 25 48 32 32C39 16 46 48 53 32" stroke="url(#tf-wave)" stroke-width="2.6" stroke-linecap="round" />
+  <circle cx="32" cy="14" r="3" fill="#60A5FA" />
+  <circle cx="32" cy="50" r="3" fill="#60A5FA" />
+  <circle cx="14" cy="22" r="2.75" fill="#93C5FD" />
+  <circle cx="50" cy="22" r="2.75" fill="#93C5FD" />
+  <circle cx="14" cy="42" r="2.75" fill="#60A5FA" />
+  <circle cx="50" cy="42" r="2.75" fill="#60A5FA" />
+  <circle cx="32" cy="32" r="3.5" fill="#F8FAFC" />
+</svg>

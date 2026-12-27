@@ -1,0 +1,6 @@
+{
+  "name": "TensorField",
+  "description": "Modular neural network laboratory for visual architecture design, real-time backpropagation training, activation inspection, evaluation, and reproducible experiment management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
